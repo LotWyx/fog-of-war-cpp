@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Матрица ОС/компиляторов; зависимости (Boost, GoogleTest) — через Conan 2.
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-gcc-14,   os: ubuntu-24.04,   cc: gcc-14,   cxx: g++-14 }
+          - { name: linux-clang-18, os: ubuntu-24.04,   cc: clang-18, cxx: clang++-18 }
+          - { name: windows-msvc,   os: windows-latest, cc: cl,       cxx: cl }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Conan and Ninja
+        run: pip install "conan>=2.0" ninja
+
+      - name: Set up MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Conan profile
+        shell: bash
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: conan profile detect --force
+
+      - name: Cache Conan packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.conan2/p
+          key: conan-${{ matrix.name }}-${{ hashFiles('conanfile.py') }}
+
+      - name: Install dependencies
+        shell: bash
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: >
+          conan install . --output-folder=build/conan --build=missing
+          -s build_type=Release -s compiler.cppstd=23
+          -c tools.cmake.cmaketoolchain:generator=Ninja
+
+      - name: Configure
+        shell: bash
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        # На MSVC /WX включается после первого зелёного прогона (см. README).
+        run: >
+          cmake --preset conan-release -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          ${{ runner.os == 'Windows' && '-DFOW_WARNINGS_AS_ERRORS=OFF' || '' }}
+
+      - name: Build
+        run: cmake --build --preset conan-release
+
+      - name: Test
+        run: ctest --preset conan-release
+
+      - name: Benchmark (quick)
+        shell: bash
+        run: |
+          ./build/conan-release/bench/fow_bench --quick --csv bench.csv
+          ./build/conan-release/apps/fow_cli/fow_cli bench --units 128 --updates 2000
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.name }}
+          path: bench.csv
+
+  # Статический анализ: любое предупреждение clang-tidy — ошибка.
+  clang-tidy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y clang-18 clang-tidy-18 ninja-build libgtest-dev libboost-dev
+      - name: Configure
+        run: cmake --preset tidy -DCMAKE_CXX_COMPILER=clang++-18
+      - name: clang-tidy
+        run: >
+          run-clang-tidy-18 -p build/tidy -quiet -warnings-as-errors='*'
+          'src/.*\.cpp$' 'apps/.*\.cpp$'
+      - name: clang-format
+        run: |
+          sudo apt-get install -y clang-format-18
+          find include src apps bench tests -name '*.hpp' -o -name '*.cpp' -o -name '*.h' \
+            | xargs clang-format-18 --dry-run --Werror
+
+  # Санитайзеры: ASan+UBSan и ThreadSanitizer.
+  sanitizers:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [asan, tsan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y clang-18 ninja-build libgtest-dev libboost-dev
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DCMAKE_CXX_COMPILER=clang++-18
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+          ASAN_OPTIONS: detect_leaks=1
+        run: ctest --preset ${{ matrix.preset }}
+
+  # Покрытие кода unit-тестами: порог 70% строк.
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y g++-14 ninja-build libgtest-dev libboost-dev
+          pip install gcovr
+      - name: Configure
+        run: cmake --preset coverage -DCMAKE_CXX_COMPILER=g++-14
+      - name: Build and test
+        run: |
+          cmake --build --preset coverage
+          ctest --preset coverage
+      - name: Report
+        run: >
+          gcovr --root . --filter 'include/' --filter 'src/'
+          --gcov-executable gcov-14 --txt --xml coverage.xml --html-details coverage.html
+          --fail-under-line 70 build/coverage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage*.html

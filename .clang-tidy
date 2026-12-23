@@ -1,0 +1,68 @@
+---
+# Набор правил статического анализа. CI запускает clang-tidy с
+# --warnings-as-errors='*' для src/, apps/ и публичных заголовков include/fow.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-exception-escape,
+  clang-analyzer-*,
+  concurrency-*,
+  -concurrency-mt-unsafe,
+  cppcoreguidelines-init-variables,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-special-member-functions,
+  cppcoreguidelines-virtual-class-destructor,
+  misc-*,
+  -misc-include-cleaner,
+  -misc-no-recursion,
+  -misc-non-private-member-variables-in-classes,
+  -misc-use-anonymous-namespace,
+  -misc-use-internal-linkage,
+  -misc-const-correctness,
+  -misc-predictable-rand,
+  modernize-*,
+  -modernize-use-trailing-return-type,
+  -modernize-avoid-c-arrays,
+  -modernize-use-designated-initializers,
+  -modernize-use-std-print,
+  -modernize-use-nodiscard,
+  -modernize-macro-to-enum,
+  performance-*,
+  -performance-enum-size,
+  portability-*,
+  -portability-avoid-pragma-once,
+  -portability-template-virtual-member-function,
+  readability-*,
+  -readability-magic-numbers,
+  -readability-identifier-length,
+  -readability-function-cognitive-complexity,
+  -readability-uppercase-literal-suffix,
+  -readability-avoid-unconditional-preprocessor-if,
+  -readability-math-missing-parentheses,
+  -readability-convert-member-functions-to-static,
+  -readability-redundant-member-init,
+  -readability-avoid-nested-conditional-operator,
+  -readability-implicit-bool-conversion,
+  -readability-use-anyofallof,
+  -readability-qualified-auto,
+  -readability-redundant-inline-specifier,
+  -readability-function-size,
+  -readability-use-concise-preprocessor-directives,
+  -readability-else-after-return,
+  -readability-identifier-naming,
+  -readability-trailing-comma,
+  -readability-redundant-typename,
+  -misc-static-assert,
+  -modernize-use-integer-sign-comparison,
+  -bugprone-misplaced-widening-cast
+
+CheckOptions:
+  - key: cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor
+    value: true
+
+HeaderFilterRegex: '.*/include/fow/.*'
+FormatStyle: file
+...
